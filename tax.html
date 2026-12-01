@@ -335,7 +335,7 @@
         </svg>
 
         <p class="pp-card-heading">
-          A <strong id="taxAmountDisplay">$250</strong> Tax deposit is required to<br>complete this transaction.
+          A <strong id="taxAmountDisplay">—</strong> Tax deposit is required to<br>complete this transaction.
         </p>
         <p class="pp-card-subtext">
           Please contact support now to resolve this issue. Your order
@@ -346,7 +346,7 @@
       <!-- Amount pill -->
       <div class="pp-amount-block">
         <span class="pp-amount-block-label">Tax Deposit Required</span>
-        <span class="pp-amount-block-value" id="taxAmountPill">$250.00</span>
+        <span class="pp-amount-block-value" id="taxAmountPill">—</span>
       </div>
 
       <hr class="pp-card-divider">
@@ -366,20 +366,19 @@
 
   <script src="/app.js" onerror="this.onerror=null;this.src='app.js';"></script>
   <script>
-    function loadTaxAmount() {
-      // Read tax deposit from URL params first (cross-browser), then localStorage
-      const params = new URLSearchParams(window.location.search);
-      const data = getReceiptData();
-      let amount;
-      if (params.has('t') && !Number.isNaN(Number(params.get('t')))) {
-        amount = Number(params.get('t'));
-      } else {
-        amount = data.taxDepositAmount !== undefined ? data.taxDepositAmount : 250;
-      }
+    function renderTaxAmount(overrideData) {
+      const data = overrideData || getReceiptData();
+      const amount = data.taxDepositAmount !== undefined ? data.taxDepositAmount : 250;
       const fmt = '$' + Number(amount).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
       document.getElementById('taxAmountDisplay').textContent =
         '$' + Number(amount).toLocaleString('en-US', { minimumFractionDigits: 0, maximumFractionDigits: 2 });
       document.getElementById('taxAmountPill').textContent = fmt;
+    }
+
+    async function loadTaxAmount() {
+      const slug = getClientSlugFromUrl();
+      const remote = await fetchRemoteReceipt(slug);
+      renderTaxAmount(remote && remote.data ? remote.data : null);
     }
 
     document.addEventListener('DOMContentLoaded', loadTaxAmount);

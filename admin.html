@@ -161,6 +161,9 @@
             </a>
           </div>
         </div>
+        <div id="cloudSyncNotice" style="display: none; background: #fff8e7; border: 1px solid #f0d070; border-left: 4px solid #f0a500; border-radius: 6px; padding: 0.85rem 1rem; margin-bottom: 1.25rem; font-size: 0.84rem; color: #5c4a00; line-height: 1.5;">
+          <strong>Cross-Browser Sync Setup Required:</strong> Connect a free <strong>Upstash Redis</strong> database in your Vercel project (<strong>Vercel Dashboard → Storage → Create Database → Upstash Redis → Connect</strong>) and redeploy so saved edits load on every device using the clean URL.
+        </div>
       </div>
 
       <form id="receiptEditForm">
@@ -349,69 +352,10 @@
         .replace(/^-+|-+$/g, '');
     }
 
-    function getCompactQueryString(cleanSlug) {
-      const def = (typeof DEFAULT_RECEIPT !== 'undefined') ? DEFAULT_RECEIPT : {};
-      const params = new URLSearchParams();
-
-      const totalVal = document.getElementById("adminTotalAmount").value.trim();
-      if (totalVal !== "" && Number(totalVal) !== Number(def.totalAmount)) {
-        params.set('a', totalVal);
-      }
-
-      const taxVal = document.getElementById("adminTaxDeposit").value.trim();
-      if (taxVal !== "" && Number(taxVal) !== Number(def.taxDepositAmount)) {
-        params.set('t', taxVal);
-      }
-
-      const statusVal = document.getElementById("adminStatus").value;
-      if (statusVal && statusVal !== def.status) {
-        params.set('s', statusVal);
-      }
-
-      const orderIdVal = document.getElementById("adminOrderId").value.trim();
-      if (orderIdVal && orderIdVal !== def.orderId) {
-        params.set('o', orderIdVal);
-      }
-
-      const pmVal = document.getElementById("adminPaymentMethod").value.trim();
-      if (pmVal && pmVal !== def.paymentMethod) {
-        params.set('pm', pmVal);
-      }
-
-      const currVal = document.getElementById("adminCurrency").value.trim();
-      if (currVal && currVal !== (def.currency || '$')) {
-        params.set('c', currVal);
-      }
-
-      const mName = document.getElementById("adminMerchantName").value.trim();
-      if (mName && def.merchant && mName !== def.merchant.name) {
-        params.set('mn', mName);
-      }
-
-      const mEmail = document.getElementById("adminMerchantEmail").value.trim();
-      if (mEmail && def.merchant && mEmail !== def.merchant.email) {
-        params.set('me', mEmail);
-      }
-
-      const rEmail = document.getElementById("adminRecipientEmail").value.trim();
-      if (rEmail && def.recipient && rEmail !== def.recipient.email) {
-        params.set('re', rEmail);
-      }
-
-      const rName = document.getElementById("adminRecipientName").value.trim();
-      if (rName && slugify(rName) !== cleanSlug) {
-        params.set('rn', rName);
-      }
-
-      return params.toString();
-    }
-
     function updateSlugPreview(slug) {
       const clean = slugify(slug) || 'letha-cole';
-      const qs = getCompactQueryString(clean);
-      const queryPart = qs ? `?${qs}` : '';
-      const fullUrl = `https://pprs.click/requirement/${clean}/${queryPart}`;
-      const localPath = `/requirement/${clean}/${queryPart}`;
+      const fullUrl = `https://pprs.click/requirement/${clean}/`;
+      const localPath = `/requirement/${clean}/`;
 
       const preview = document.getElementById("slugPreviewText");
       if (preview) preview.textContent = fullUrl;
@@ -430,6 +374,16 @@
 
       const navBtn = document.getElementById("navViewReceipt");
       if (navBtn) navBtn.href = localPath;
+    }
+
+    function updateCloudSyncNotice(isPersistent) {
+      const notice = document.getElementById("cloudSyncNotice");
+      if (!notice) return;
+      if (window.location.protocol !== "file:" && !isPersistent) {
+        notice.style.display = "block";
+      } else {
+        notice.style.display = "none";
+      }
     }
 
     function buildFormReceiptData() {
@@ -472,25 +426,30 @@
       };
     }
 
-    function copyClientUrl() {
-      // Save current form values so Copy Link always reflects latest edits
-      const updatedData = buildFormReceiptData();
+    async function persistReceipt(updatedData) {
       saveReceiptData(updatedData);
+      const remoteRes = await saveRemoteReceipt(updatedData);
+      updateCloudSyncNotice(!!(remoteRes && remoteRes.persistent));
+      return remoteRes;
+    }
+
+    async function copyClientUrl() {
+      const updatedData = buildFormReceiptData();
       const clean = updatedData.recipient.slug;
       updateSlugPreview(clean);
 
-      const qs = getCompactQueryString(clean);
-      const fullUrl = `https://pprs.click/requirement/${clean}/${qs ? '?' + qs : ''}`;
-
+      const fullUrl = `https://pprs.click/requirement/${clean}/`;
       if (navigator.clipboard && navigator.clipboard.writeText) {
         navigator.clipboard.writeText(fullUrl).then(() => {
-          showToast("✅ Link copied! Works on any browser.");
+          showToast("✅ Clean link copied: " + fullUrl);
         }).catch(() => {
           prompt("Copy this link:", fullUrl);
         });
       } else {
         prompt("Copy this link:", fullUrl);
       }
+
+      await persistReceipt(updatedData);
     }
 
     // Update live URL preview whenever form inputs change
@@ -583,21 +542,28 @@
       }
     }
 
-    document.getElementById("receiptEditForm").onsubmit = (e) => {
+    document.getElementById("receiptEditForm").onsubmit = async (e) => {
       e.preventDefault();
 
       const updatedData = buildFormReceiptData();
       const clientSlug = updatedData.recipient.slug;
 
-      saveReceiptData(updatedData);
       updateSlugPreview(clientSlug);
-      showToast("Changes saved. URL slug: " + clientSlug);
+      const remoteRes = await persistReceipt(updatedData);
+      if (remoteRes && remoteRes.persistent) {
+        showToast("✅ Saved! All browsers will see these changes.");
+      } else if (window.location.protocol !== "file:") {
+        showToast("Saved locally — connect Upstash Redis in Vercel for cross-browser sync.");
+      } else {
+        showToast("Changes saved. URL slug: " + clientSlug);
+      }
     };
 
-    function handleResetDefaults() {
+    async function handleResetDefaults() {
       if (confirm("Reset receipt to default values? This cannot be undone.")) {
-        resetReceiptData();
+        const defData = resetReceiptData();
         populateReceiptForm();
+        await saveRemoteReceipt(defData);
         showToast("Reset to defaults.");
       }
     }
@@ -608,8 +574,13 @@
       return div.innerHTML;
     }
 
-    document.addEventListener("DOMContentLoaded", () => {
+    document.addEventListener("DOMContentLoaded", async () => {
       populateReceiptForm();
+      const remote = await fetchRemoteReceipt();
+      updateCloudSyncNotice(!!(remote && remote.persistent));
+      if (remote && remote.data) {
+        populateReceiptForm();
+      }
     });
 
     window.addEventListener("storage", (e) => {

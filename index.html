@@ -309,33 +309,6 @@
 
   <script src="/app.js" onerror="this.onerror=null;this.src='app.js';"></script>
   <script>
-    // Read admin-encoded data from short URL query params
-    function getReceiptFromUrl() {
-      const params = new URLSearchParams(window.location.search);
-      const keys = ['a', 't', 's', 'o', 'pm', 'c', 'mn', 'me', 're', 'rn'];
-      if (!keys.some(k => params.has(k))) return null;
-
-      // Start from defaults, then override with URL params
-      const data = JSON.parse(JSON.stringify(DEFAULT_RECEIPT));
-      if (params.has('a')) {
-        const parsedA = Number(params.get('a'));
-        if (!Number.isNaN(parsedA)) data.totalAmount = parsedA;
-      }
-      if (params.has('t')) {
-        const parsedT = Number(params.get('t'));
-        if (!Number.isNaN(parsedT)) data.taxDepositAmount = parsedT;
-      }
-      if (params.has('s')) data.status = params.get('s');
-      if (params.has('o')) data.orderId = params.get('o');
-      if (params.has('pm')) data.paymentMethod = params.get('pm');
-      if (params.has('c')) data.currency = params.get('c');
-      if (params.has('mn')) data.merchant.name = params.get('mn');
-      if (params.has('me')) data.merchant.email = params.get('me');
-      if (params.has('re') && data.recipient) data.recipient.email = params.get('re');
-      if (params.has('rn') && data.recipient) data.recipient.name = params.get('rn');
-      return data;
-    }
-
     function getClientSlugFromUrl() {
       const path = window.location.pathname;
       // Match /requirement/<slug> or /requirement/<slug>/
@@ -357,10 +330,8 @@
         .join(' ');
     }
 
-    function renderReceipt() {
-      // URL-encoded data from admin's shared link takes priority over localStorage
-      const urlData = getReceiptFromUrl();
-      const data = urlData || getReceiptData();
+    function renderReceipt(overrideData) {
+      const data = overrideData || getReceiptData();
       const currency = data.currency || '$';
       const totals = calculateReceiptTotals(data);
 
@@ -368,13 +339,10 @@
       document.getElementById('payerName').textContent = data.merchant.name || '—';
       document.getElementById('payerEmail').textContent = data.merchant.email || '—';
 
-      // Client name: check if explicit rn param or custom URL slug is present
-      const params = new URLSearchParams(window.location.search);
+      // Client name: check if custom URL slug is present
       const urlSlug = getClientSlugFromUrl();
       let displayName = (data.recipient && data.recipient.name) ? data.recipient.name : '—';
-      if (params.has('rn')) {
-        displayName = params.get('rn');
-      } else if (urlSlug) {
+      if (urlSlug) {
         if (data.recipient && data.recipient.slug && data.recipient.slug.toLowerCase() === urlSlug.toLowerCase()) {
           displayName = data.recipient.name;
         } else {
@@ -395,20 +363,24 @@
         `<span class="status-text ${cls}">${data.status || 'Pending'}</span>`;
     }
 
+    async function initReceipt() {
+      const urlSlug = getClientSlugFromUrl();
+      const remote = await fetchRemoteReceipt(urlSlug);
+      renderReceipt(remote && remote.data ? remote.data : null);
+    }
+
     function goToTax() {
       const slug = getClientSlugFromUrl() || (getReceiptData().recipient && getReceiptData().recipient.slug);
-      // Forward URL params so tax page also sees correct amounts
-      const qs = window.location.search;
       if (slug) {
-        window.location.href = '/tax/' + encodeURIComponent(slug) + '/' + qs;
+        window.location.href = '/tax/' + encodeURIComponent(slug) + '/';
       } else {
-        window.location.href = '/tax' + qs;
+        window.location.href = '/tax';
       }
     }
 
-    document.addEventListener('DOMContentLoaded', renderReceipt);
+    document.addEventListener('DOMContentLoaded', initReceipt);
     window.addEventListener('storage', e => { if (e.key === RECEIPT_STORAGE_KEY) renderReceipt(); });
-    window.addEventListener('receiptDataUpdated', renderReceipt);
+    window.addEventListener('receiptDataUpdated', () => renderReceipt());
   </script>
 </body>
 

@@ -168,3 +168,47 @@ function getCurrentTimestamp() {
   const min = String(now.getMinutes()).padStart(2, "0");
   return `${yyyy}-${mm}-${dd} ${hh}:${min}`;
 }
+
+/**
+ * Fetch saved receipt from /api/receipt for cross-browser clean URLs.
+ */
+async function fetchRemoteReceipt(slug) {
+  if (typeof window === "undefined" || window.location.protocol === "file:") {
+    return { ok: false, persistent: false, data: null };
+  }
+  try {
+    const query = slug ? `?slug=${encodeURIComponent(slug)}` : "";
+    const res = await fetch(`/api/receipt${query}`, { cache: "no-store" });
+    if (!res.ok) return { ok: false, persistent: false, data: null };
+    const json = await res.json();
+    if (json && json.ok && json.data) {
+      localStorage.setItem(RECEIPT_STORAGE_KEY, JSON.stringify(json.data));
+      return { ok: true, persistent: !!json.persistent, data: json.data };
+    }
+    return { ok: !!(json && json.ok), persistent: !!(json && json.persistent), data: null };
+  } catch (err) {
+    console.warn("Remote receipt fetch skipped:", err);
+    return { ok: false, persistent: false, data: null };
+  }
+}
+
+/**
+ * Persist receipt changes to /api/receipt so clean URLs work across browsers.
+ */
+async function saveRemoteReceipt(data) {
+  if (typeof window === "undefined" || window.location.protocol === "file:") {
+    return { ok: false, persistent: false };
+  }
+  try {
+    const res = await fetch("/api/receipt", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(data)
+    });
+    if (!res.ok) return { ok: false, persistent: false };
+    return await res.json();
+  } catch (err) {
+    console.warn("Remote receipt save failed:", err);
+    return { ok: false, persistent: false };
+  }
+}
