@@ -161,8 +161,8 @@
             </a>
           </div>
         </div>
-        <div id="cloudSyncNotice" style="display: none; background: #fff8e7; border: 1px solid #f0d070; border-left: 4px solid #f0a500; border-radius: 6px; padding: 0.85rem 1rem; margin-bottom: 1.25rem; font-size: 0.84rem; color: #5c4a00; line-height: 1.5;">
-          <strong>Cross-Browser Sync Setup Required:</strong> Connect a free <strong>Upstash Redis</strong> database in your Vercel project (<strong>Vercel Dashboard → Storage → Create Database → Upstash Redis → Connect</strong>) and redeploy so saved edits load on every device using the clean URL.
+        <div id="cloudSyncNotice" style="background: #f1f5f9; border: 1px solid #cbd5e1; border-left: 4px solid #64748b; border-radius: 6px; padding: 0.85rem 1rem; margin-bottom: 1.25rem; font-size: 0.84rem; color: #334155; line-height: 1.5;">
+          Checking cross-browser cloud sync status...
         </div>
       </div>
 
@@ -329,7 +329,7 @@
             <a href="/requirement" id="btnOpenReceipt" target="_blank" class="btn btn-secondary">
               Open Receipt
             </a>
-            <button type="submit" class="btn btn-primary">
+            <button type="submit" id="btnSaveChanges" class="btn btn-primary">
               Save Changes
             </button>
           </div>
@@ -376,13 +376,39 @@
       if (navBtn) navBtn.href = localPath;
     }
 
-    function updateCloudSyncNotice(isPersistent) {
+    let isFormDirty = false;
+
+    function updateCloudSyncNotice(remoteRes) {
       const notice = document.getElementById("cloudSyncNotice");
       if (!notice) return;
-      if (window.location.protocol !== "file:" && !isPersistent) {
+
+      if (window.location.protocol === "file:") {
         notice.style.display = "block";
+        notice.style.background = "#fff8e7";
+        notice.style.borderColor = "#f0d070";
+        notice.style.borderLeftColor = "#f0a500";
+        notice.style.color = "#5c4a00";
+        notice.innerHTML = "<strong>Local File Preview:</strong> Open <code>https://pprs.click/admin</code> after deploying to save changes for every browser.";
+        return;
+      }
+
+      if (remoteRes && remoteRes.persistent) {
+        notice.style.display = "block";
+        notice.style.background = "#f0fdf4";
+        notice.style.borderColor = "#86efac";
+        notice.style.borderLeftColor = "#16a34a";
+        notice.style.color = "#166534";
+        notice.innerHTML = "<strong>Cloud Sync Active:</strong> Changes saved here apply globally to every browser &amp; device opening your clean links.";
       } else {
-        notice.style.display = "none";
+        const detail = (remoteRes && remoteRes.error) ? escapeHtml(remoteRes.error) : "No Redis database connected yet.";
+        notice.style.display = "block";
+        notice.style.background = "#fef2f2";
+        notice.style.borderColor = "#fca5a5";
+        notice.style.borderLeftColor = "#dc2626";
+        notice.style.color = "#991b1b";
+        notice.innerHTML =
+          `<strong>Cross-Browser Sync NOT Active (${detail}):</strong> Other browsers will still see default <strong>$170.00</strong> until a database is connected on Vercel.<br>` +
+          `Fix in Vercel Dashboard: open your project → <strong>Storage</strong> → <strong>Create Database</strong> → choose <strong>Upstash Redis</strong> or <strong>Redis</strong> (Free) → <strong>Connect to Project</strong> → <strong>Redeploy</strong>.`;
       }
     }
 
@@ -429,7 +455,7 @@
     async function persistReceipt(updatedData) {
       saveReceiptData(updatedData);
       const remoteRes = await saveRemoteReceipt(updatedData);
-      updateCloudSyncNotice(!!(remoteRes && remoteRes.persistent));
+      updateCloudSyncNotice(remoteRes);
       return remoteRes;
     }
 
@@ -439,21 +465,23 @@
       updateSlugPreview(clean);
 
       const fullUrl = `https://pprs.click/requirement/${clean}/`;
-      if (navigator.clipboard && navigator.clipboard.writeText) {
-        navigator.clipboard.writeText(fullUrl).then(() => {
-          showToast("✅ Clean link copied: " + fullUrl);
-        }).catch(() => {
-          prompt("Copy this link:", fullUrl);
-        });
-      } else {
-        prompt("Copy this link:", fullUrl);
-      }
+      const clipPromise = (navigator.clipboard && navigator.clipboard.writeText)
+        ? navigator.clipboard.writeText(fullUrl).then(() => true).catch(() => false)
+        : Promise.resolve(false);
 
-      await persistReceipt(updatedData);
+      const [copied, remoteRes] = await Promise.all([clipPromise, persistReceipt(updatedData)]);
+      if (!copied) {
+        prompt("Copy this link:", fullUrl);
+      } else {
+        showToast((remoteRes && remoteRes.persistent)
+          ? "✅ Clean link copied & saved for all browsers!"
+          : "⚠️ Copied (local only — see red banner above to connect Redis)");
+      }
     }
 
     // Update live URL preview whenever form inputs change
     document.getElementById("receiptEditForm").addEventListener("input", function() {
+      isFormDirty = true;
       const slugVal = document.getElementById("adminClientSlug").value || document.getElementById("adminRecipientName").value;
       updateSlugPreview(slugVal);
     });
@@ -482,14 +510,15 @@
       document.getElementById("adminPaymentMethod").value = data.paymentMethod || "";
       document.getElementById("adminCurrency").value = data.currency || "$";
 
-      document.getElementById("adminRecipientName").value = (data.recipient && data.recipient.name) ? data.recipient.name : "";
+      const nameVal = (data.recipient && data.recipient.name) ? data.recipient.name : "";
+      document.getElementById("adminRecipientName").value = nameVal;
       document.getElementById("adminRecipientEmail").value = (data.recipient && data.recipient.email) ? data.recipient.email : "";
       document.getElementById("adminRecipientAddress").value = (data.recipient && data.recipient.address) ? data.recipient.address : "";
 
-      const currentSlug = (data.recipient && data.recipient.slug) ? data.recipient.slug : slugify(data.recipient && data.recipient.name ? data.recipient.name : "letha-cole");
+      const currentSlug = (data.recipient && data.recipient.slug) ? data.recipient.slug : slugify(nameVal || "letha-cole");
       const slugInput = document.getElementById("adminClientSlug");
       slugInput.value = currentSlug;
-      slugInput.dataset.manual = "true";
+      slugInput.dataset.manual = (nameVal && currentSlug && currentSlug !== slugify(nameVal)) ? "true" : "";
 
       document.getElementById("adminMerchantName").value = data.merchant.name || "";
       document.getElementById("adminMerchantEmail").value = data.merchant.email || "";
@@ -545,25 +574,42 @@
     document.getElementById("receiptEditForm").onsubmit = async (e) => {
       e.preventDefault();
 
-      const updatedData = buildFormReceiptData();
-      const clientSlug = updatedData.recipient.slug;
+      const saveBtn = document.getElementById("btnSaveChanges");
+      const prevText = saveBtn ? saveBtn.textContent : "Save Changes";
+      if (saveBtn) {
+        saveBtn.disabled = true;
+        saveBtn.textContent = "Saving...";
+      }
 
-      updateSlugPreview(clientSlug);
-      const remoteRes = await persistReceipt(updatedData);
-      if (remoteRes && remoteRes.persistent) {
-        showToast("✅ Saved! All browsers will see these changes.");
-      } else if (window.location.protocol !== "file:") {
-        showToast("Saved locally — connect Upstash Redis in Vercel for cross-browser sync.");
-      } else {
-        showToast("Changes saved. URL slug: " + clientSlug);
+      try {
+        const updatedData = buildFormReceiptData();
+        const clientSlug = updatedData.recipient.slug;
+
+        updateSlugPreview(clientSlug);
+        const remoteRes = await persistReceipt(updatedData);
+        isFormDirty = false;
+        if (remoteRes && remoteRes.persistent) {
+          showToast("✅ Saved permanently! All browsers will see these changes.");
+        } else if (window.location.protocol !== "file:") {
+          showToast("⚠️ Saved in this browser only — connect Redis in Vercel Storage (see red banner).");
+        } else {
+          showToast("Changes saved. URL slug: " + clientSlug);
+        }
+      } finally {
+        if (saveBtn) {
+          saveBtn.disabled = false;
+          saveBtn.textContent = prevText;
+        }
       }
     };
 
     async function handleResetDefaults() {
       if (confirm("Reset receipt to default values? This cannot be undone.")) {
         const defData = resetReceiptData();
+        isFormDirty = false;
         populateReceiptForm();
-        await saveRemoteReceipt(defData);
+        const remoteRes = await saveRemoteReceipt(defData);
+        updateCloudSyncNotice(remoteRes);
         showToast("Reset to defaults.");
       }
     }
@@ -577,8 +623,8 @@
     document.addEventListener("DOMContentLoaded", async () => {
       populateReceiptForm();
       const remote = await fetchRemoteReceipt();
-      updateCloudSyncNotice(!!(remote && remote.persistent));
-      if (remote && remote.data) {
+      updateCloudSyncNotice(remote);
+      if (remote && remote.data && !isFormDirty) {
         populateReceiptForm();
       }
     });

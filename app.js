@@ -174,21 +174,40 @@ function getCurrentTimestamp() {
  */
 async function fetchRemoteReceipt(slug) {
   if (typeof window === "undefined" || window.location.protocol === "file:") {
-    return { ok: false, persistent: false, data: null };
+    return { ok: false, persistent: false, data: null, error: "Opened as local file" };
   }
   try {
     const query = slug ? `?slug=${encodeURIComponent(slug)}` : "";
     const res = await fetch(`/api/receipt${query}`, { cache: "no-store" });
-    if (!res.ok) return { ok: false, persistent: false, data: null };
+    if (!res.ok) {
+      return {
+        ok: false,
+        persistent: false,
+        httpStatus: res.status,
+        data: null,
+        error: `/api/receipt returned HTTP ${res.status}`
+      };
+    }
     const json = await res.json();
     if (json && json.ok && json.data) {
       localStorage.setItem(RECEIPT_STORAGE_KEY, JSON.stringify(json.data));
-      return { ok: true, persistent: !!json.persistent, data: json.data };
+      return {
+        ok: true,
+        persistent: !!json.persistent,
+        backend: json.backend || "redis",
+        data: json.data
+      };
     }
-    return { ok: !!(json && json.ok), persistent: !!(json && json.persistent), data: null };
+    return {
+      ok: !!(json && json.ok),
+      persistent: !!(json && json.persistent),
+      backend: json && json.backend,
+      data: null,
+      error: json && json.error
+    };
   } catch (err) {
     console.warn("Remote receipt fetch skipped:", err);
-    return { ok: false, persistent: false, data: null };
+    return { ok: false, persistent: false, data: null, error: err.message || "Network error" };
   }
 }
 
@@ -197,7 +216,7 @@ async function fetchRemoteReceipt(slug) {
  */
 async function saveRemoteReceipt(data) {
   if (typeof window === "undefined" || window.location.protocol === "file:") {
-    return { ok: false, persistent: false };
+    return { ok: false, persistent: false, error: "Opened as local file" };
   }
   try {
     const res = await fetch("/api/receipt", {
@@ -205,10 +224,17 @@ async function saveRemoteReceipt(data) {
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(data)
     });
-    if (!res.ok) return { ok: false, persistent: false };
+    if (!res.ok) {
+      let errMsg = `/api/receipt returned HTTP ${res.status}`;
+      try {
+        const errJson = await res.json();
+        if (errJson && errJson.error) errMsg = errJson.error;
+      } catch (e) {}
+      return { ok: false, persistent: false, httpStatus: res.status, error: errMsg };
+    }
     return await res.json();
   } catch (err) {
     console.warn("Remote receipt save failed:", err);
-    return { ok: false, persistent: false };
+    return { ok: false, persistent: false, error: err.message || "Network error" };
   }
 }
